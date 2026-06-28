@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>URL Shortener Pro | 90 LPA System Design</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', sans-serif;
+            background: linear-gradient(135deg, #1e3c72 0%, #2a5298 100%);
+            min-height: 100vh; padding: 20px; color: #fff;
+        }
+      .container { max-width: 800px; margin: 0 auto; }
+        h1 { text-align: center; margin-bottom: 10px; font-size: 2.5rem; }
+      .subtitle { text-align: center; opacity: 0.9; margin-bottom: 30px; }
+      .card {
+            background: rgba(255,255,255,0.1); backdrop-filter: blur(10px);
+            border-radius: 15px; padding: 25px; margin-bottom: 20px;
+            border: 1px solid rgba(255,255,255,0.2);
+        }
+        input {
+            width: 100%; padding: 15px; background: rgba(0,0,0,0.3);
+            border: none; border-radius: 10px; color: #fff; font-size: 16px;
+            margin-bottom: 15px;
+        }
+        input::placeholder { color: rgba(255,255,255,0.6); }
+        button {
+            width: 100%; padding: 15px; border: none; border-radius: 10px;
+            background: #ffd700; color: #1e3c72; font-weight: bold;
+            cursor: pointer; font-size: 16px; transition: 0.3s;
+        }
+        button:hover { transform: translateY(-2px); box-shadow: 0 5px 20px rgba(255,215,0,0.4); }
+      .result {
+            background: rgba(0,0,0,0.3); padding: 15px; border-radius: 10px;
+            margin-top: 15px; display: none; word-break: break-all;
+        }
+      .result.show { display: block; }
+      .copy-btn {
+            background: #4CAF50; color: #fff; margin-top: 10px;
+            padding: 10px; width: auto; display: inline-block;
+        }
+      .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; margin-top: 20px; }
+      .stat-box { background: rgba(0,0,0,0.3); padding: 15px; border-radius: 10px; text-align: center; }
+      .dsa-badge {
+            display: inline-block; background: #ffd700; color: #1e3c72;
+            padding: 5px 10px; border-radius: 5px; font-size: 12px; margin: 5px 2px;
+            font-weight: bold;
+        }
+      .history { max-height: 300px; overflow-y: auto; }
+      .history-item {
+            background: rgba(0,0,0,0.2); padding: 10px; border-radius: 8px;
+            margin-bottom: 10px; font-size: 14px;
+        }
+      .history-item a { color: #ffd700; text-decoration: none; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🔗 URL Shortener Pro</h1>
+        <p class="subtitle">90 LPA System Design Project | Base62 + HashMap + LRU Cache</p>
+
+        <div class="card">
+            <input type="url" id="longUrl" placeholder="Paste your long URL here... https://example.com/very/long/path">
+            <button onclick="shortenUrl()">⚡ Shorten URL O(1)</button>
+
+            <div class="result" id="resultBox">
+                <strong>Short URL:</strong>
+                <div id="shortUrl" style="margin: 10px 0; font-size: 18px;"></div>
+                <button class="copy-btn" onclick="copyUrl()">📋 Copy</button>
+            </div>
+
+            <div style="margin-top: 15px;">
+                <div class="dsa-badge">Hash Map O(1)</div>
+                <div class="dsa-badge">Base62 Encoding</div>
+                <div class="dsa-badge">LRU Cache</div>
+                <div class="dsa-badge">Collision Handling</div>
+            </div>
+
+            <div class="stats">
+                <div class="stat-box">
+                    <div style="font-size: 24px; font-weight: bold;" id="totalUrls">0</div>
+                    <div>Total URLs</div>
+                </div>
+                <div class="stat-box">
+                    <div style="font-size: 24px; font-weight: bold;" id="cacheHits">0</div>
+                    <div>Cache Hits</div>
+                </div>
+                <div class="stat-box">
+                    <div style="font-size: 24px; font-weight: bold;" id="avgLength">0</div>
+                    <div>Avg Length</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <h3>📜 Recent URLs</h3>
+            <div class="history" id="historyList"></div>
+        </div>
+    </div>
+
+    <script>
+        const urlDatabase = new Map();
+        const reverseDatabase = new Map();
+
+        class LRUCache {
+            constructor(capacity = 100) {
+                this.capacity = capacity;
+                this.cache = new Map();
+            }
+            get(key) {
+                if (!this.cache.has(key)) return null;
+                const val = this.cache.get(key);
+                this.cache.delete(key);
+                this.cache.set(key, val);
+                return val;
+            }
+            put(key, val) {
+                if (this.cache.has(key)) this.cache.delete(key);
+                else if (this.cache.size >= this.capacity) {
+                    this.cache.delete(this.cache.keys().next().value);
+                }
+                this.cache.set(key, val);
+            }
+        }
+        const cache = new LRUCache(50);
+        let cacheHits = 0;
+
+        const BASE62 = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+        let counter = Date.now() % 1000000;
+
+        function encodeBase62(num) {
+            if (num === 0) return BASE62[0];
+            let result = '';
+            while (num > 0) {
+                result = BASE62[num % 62] + result;
+                num = Math.floor(num / 62);
+            }
+            return result.padStart(6, '0');
+        }
+
+        function generateShortCode(longUrl) {
+            const cached = cache.get(longUrl);
+            if (cached) {
+                cacheHits++;
+                updateStats();
+                return cached;
+            }
+
+            if (urlDatabase.has(longUrl)) {
+                const code = urlDatabase.get(longUrl);
+                cache.put(longUrl, code);
+                return code;
+            }
+
+            let shortCode;
+            let attempts = 0;
+            do {
+                shortCode = encodeBase62(counter + attempts);
+                attempts++;
+            } while (reverseDatabase.has(shortCode));
+
+            counter++;
+            urlDatabase.set(longUrl, shortCode);
+            reverseDatabase.set(shortCode, longUrl);
+            cache.put(longUrl, shortCode);
+
+            saveToLocalStorage();
+            return shortCode;
+        }
+
+        function shortenUrl() {
+            const longUrl = document.getElementById('longUrl').value.trim();
+            if (!longUrl) {
+                alert('Please enter a valid URL');
+                return;
+            }
+
+            try {
+                new URL(longUrl);
+            } catch {
+                alert('Invalid URL format. Include http:// or https://');
+                return;
+            }
+
+            const shortCode = generateShortCode(longUrl);
+            const shortUrl = `${window.location.origin}${window.location.pathname}?s=${shortCode}`;
+
+            document.getElementById('shortUrl').innerHTML =
+                `<a href="${shortUrl}" target="_blank" style="color:#ffd700;">${shortUrl}</a>`;
+            document.getElementById('resultBox').classList.add('show');
+
+            updateStats();
+            updateHistory();
+        }
+
+        function copyUrl() {
+            const url = document.getElementById('shortUrl').innerText;
+            navigator.clipboard.writeText(url);
+            alert('Copied to clipboard! 📋');
+        }
+
+        window.onload = () => {
+            const params = new URLSearchParams(window.location.search);
+            const shortCode = params.get('s');
+            if (shortCode && reverseDatabase.has(shortCode)) {
+                window.location.href = reverseDatabase.get(shortCode);
+            }
+            loadFromLocalStorage();
+            updateStats();
+            updateHistory();
+        }
+
+        function updateStats() {
+            document.getElementById('totalUrls').innerText = urlDatabase.size;
+            document.getElementById('cacheHits').innerText = cacheHits;
+            const avgLen = urlDatabase.size > 0?
+                Math.round([...urlDatabase.keys()].reduce((sum, url) => sum + url.length, 0) / urlDatabase.size) : 0;
+            document.getElementById('avgLength').innerText = avgLen;
+        }
+
+        function updateHistory() {
+            const history = [...urlDatabase.entries()].slice(-10).reverse();
+            document.getElementById('historyList').innerHTML = history.map(([long, short]) => `
+                <div class="history-item">
+                    <div>🔗 <a href="?s=${short}" target="_blank">${window.location.host}/?s=${short}</a></div>
+                    <div style="opacity:0.7; font-size:12px; margin-top:5px;">${long.substring(0,60)}...</div>
+                </div>
+            `).join('');
+        }
+
+        function saveToLocalStorage() {
+            localStorage.setItem('urlDB', JSON.stringify([...urlDatabase]));
+            localStorage.setItem('reverseDB', JSON.stringify([...reverseDatabase]));
+            localStorage.setItem('counter', counter);
+        }
+
+        function loadFromLocalStorage() {
+            const urlDB = localStorage.getItem('urlDB');
+            const revDB = localStorage.getItem('reverseDB');
+            const cnt = localStorage.getItem('counter');
+            if (urlDB) new Map(JSON.parse(urlDB)).forEach((v,k) => urlDatabase.set(k,v));
+            if (revDB) new Map(JSON.parse(revDB)).forEach((v,k) => reverseDatabase.set(k,v));
+            if (cnt) counter = parseInt(cnt);
+        }
+    </script>
+</body>
+  </html>
